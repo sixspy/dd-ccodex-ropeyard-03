@@ -51,6 +51,7 @@ const RopeApi = (() => {
     proofCreate: (body) => req("/api/proof/tests", { method: "POST", body: JSON.stringify(body) }),
     proofPromote: (id) => req(`/api/proof/tests/${id}/promote`, { method: "POST" }),
     cutDesk: () => req("/api/cut/desk"),
+    cutEligibility: () => req("/api/cut/eligibility"),
     cutCreate: (body) => req("/api/cut/orders", { method: "POST", body: JSON.stringify(body) }),
     cutPromote: (id) => req(`/api/cut/orders/${id}/promote`, { method: "POST" }),
     stubs: () => req("/api/stubs"),

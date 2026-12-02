@@ -65,3 +65,6 @@ button.btn.warn { background: var(--warn); color: #2a1a05; }
 .tag.ok { background: #1f6b4f; }
 .tag.bad { background: #7a2f2f; }
 .tag.shadow { background: #6a4a1e; }
+/* 三号安全距：角标与合格章之间保持硬间隔，不得贴顶 */
+.badge-gap { display: inline-block; width: 10px; }
+button.btn:disabled { opacity: 0.45; cursor: not-allowed; }

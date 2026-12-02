@@ -479,6 +479,14 @@ def api_cut_desk(authorization: str | None = Header(None), x_token: str | None =
     return {"ok": True, "data": cutship_svc.desk(conn())}
 
 
+@app.get("/api/cut/eligibility")
+def api_cut_eligibility(
+    authorization: str | None = Header(None), x_token: str | None = Header(None)
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": cutship_svc.shipping_eligibility(conn())}
+
+
 class CutBody(BaseModel):
     order_code: str
     reel_id: int

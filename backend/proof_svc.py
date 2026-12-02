@@ -1,4 +1,9 @@
-"""破断拉力检定：正式检 vs 影子草案升正。"""
+"""破断拉力检定：正式检 vs 影子草案升正。
+
+ropeyard-03：正式检定（含影子升正）与裁切发运共用占位键
+「检定发运互斥」（reel-ship:{reel_id}），杜绝检合格章与
+余长扣减错位并发。
+"""
 from __future__ import annotations
 
 import sqlite3
@@ -13,6 +18,9 @@ from backend.rules import (
     assert_run_closed_for_proof,
     grade_from_break,
 )
+
+# 争用测试与邻服务引用的互斥占位键名
+REEL_SHIP_MUTEX = "reel-ship"
 
 
 def _now() -> str:
@@ -59,37 +67,43 @@ def create_formal(
     if existing:
         raise RuleError("该卷盘已有正式检定")
     grade = grade_from_break(float(break_kn), float(elongation_pct))
-    key = locks_svc.run_lock_key(int(run["id"]))  # type: ignore[index]
-    locks_svc.acquire(conn, key, actor, "正式破断检定")
+    run_key = locks_svc.run_lock_key(int(run["id"]))  # type: ignore[index]
+    ship_key = locks_svc.reel_ship_lock_key(reel_id)
+    # 检定发运互斥：先卷盘互斥键、后机次键，锁序与裁切发运一致防死锁
+    locks_svc.acquire(conn, ship_key, actor, "正式破断检定")
     try:
-        conn.execute(
-            "INSERT INTO proof_tests(test_code,reel_id,run_id,break_kn,elongation_pct,grade,status,is_shadow,created_at,operator) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (
-                test_code.strip(),
-                reel_id,
-                int(run["id"]),  # type: ignore[index]
-                float(break_kn),
-                float(elongation_pct),
-                grade,
-                "正式",
-                0,
-                _now(),
+        locks_svc.acquire(conn, run_key, actor, "正式破断检定")
+        try:
+            conn.execute(
+                "INSERT INTO proof_tests(test_code,reel_id,run_id,break_kn,elongation_pct,grade,status,is_shadow,created_at,operator) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    test_code.strip(),
+                    reel_id,
+                    int(run["id"]),  # type: ignore[index]
+                    float(break_kn),
+                    float(elongation_pct),
+                    grade,
+                    "正式",
+                    0,
+                    _now(),
+                    actor,
+                ),
+            )
+            status = "已检合格" if grade != "不合格" else "已检不合格"
+            conn.execute("UPDATE reels SET status=? WHERE id=?", (status, reel_id))
+            tid = conn.execute("SELECT last_insert_rowid() AS i").fetchone()["i"]
+            audit_svc.write(
+                conn,
                 actor,
-            ),
-        )
-        status = "已检合格" if grade != "不合格" else "已检不合格"
-        conn.execute("UPDATE reels SET status=? WHERE id=?", (status, reel_id))
-        tid = conn.execute("SELECT last_insert_rowid() AS i").fetchone()["i"]
-        audit_svc.write(
-            conn,
-            actor,
-            "proof_formal",
-            test_code,
-            f"reel={reel_id} grade={grade} kn={break_kn}",
-        )
+                "proof_formal",
+                test_code,
+                f"reel={reel_id} grade={grade} kn={break_kn}",
+            )
+        finally:
+            locks_svc.release(conn, run_key, actor)
     finally:
-        locks_svc.release(conn, key, actor)
+        locks_svc.release(conn, ship_key, actor)
     return get_test(conn, tid)  # type: ignore[return-value]
 
 
@@ -145,18 +159,23 @@ def promote_shadow(conn: sqlite3.Connection, test_id: int, actor: str) -> dict:
     ).fetchone()
     if formal:
         raise RuleError("卷盘已有正式检定，影子不得升正")
-    key = locks_svc.run_lock_key(int(test["run_id"]))
-    locks_svc.acquire(conn, key, actor, "影子检定升正")
+    run_key = locks_svc.run_lock_key(int(test["run_id"]))
+    ship_key = locks_svc.reel_ship_lock_key(int(test["reel_id"]))
+    locks_svc.acquire(conn, ship_key, actor, "影子检定升正")
     try:
-        conn.execute(
-            "UPDATE proof_tests SET is_shadow=0, status=? WHERE id=?",
-            ("正式", test_id),
-        )
-        status = "已检合格" if test["grade"] != "不合格" else "已检不合格"
-        conn.execute("UPDATE reels SET status=? WHERE id=?", (status, test["reel_id"]))
-        audit_svc.write(conn, actor, "proof_promote", test["test_code"], f"grade={test['grade']}")
+        locks_svc.acquire(conn, run_key, actor, "影子检定升正")
+        try:
+            conn.execute(
+                "UPDATE proof_tests SET is_shadow=0, status=? WHERE id=?",
+                ("正式", test_id),
+            )
+            status = "已检合格" if test["grade"] != "不合格" else "已检不合格"
+            conn.execute("UPDATE reels SET status=? WHERE id=?", (status, test["reel_id"]))
+            audit_svc.write(conn, actor, "proof_promote", test["test_code"], f"grade={test['grade']}")
+        finally:
+            locks_svc.release(conn, run_key, actor)
     finally:
-        locks_svc.release(conn, key, actor)
+        locks_svc.release(conn, ship_key, actor)
     return get_test(conn, test_id)  # type: ignore[return-value]
 
 
